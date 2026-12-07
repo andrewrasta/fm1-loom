@@ -1181,6 +1181,13 @@ static int page_btn_held(int b)
 {
     return (ui.btn >> b & 1u) && PAGE_BTN[page_group(ui.page)].btn == b;
 }
+#if BOARD_SMK37 && !defined(PLAT_HOST)
+static int smk_key_vel(int k)
+{
+    uint8_t v = (k >= 0 && k < NKEYS) ? fm1_in.key_vel[SMK_KEY_F3 + k] : 0;
+    return v ? (int)v : 127;
+}
+#endif
 static void keyboard_down(int k)
 {
     int trk = sel_trk(), b = ordinal(BLACK_K, 11, k), srec = ui.rec_armed && !playing();
@@ -1220,9 +1227,16 @@ static void keyboard_down(int k)
     }
     {
         int note = is_drum(trk) ? key_sound(k) : key_note(k);
+#if BOARD_SMK37 && !defined(PLAT_HOST)
+        int vel = smk_key_vel(k);
+#endif
         ui.kmode[k] = KM_PLAY;
         ui.knote[k] = (uint8_t)note;
+#if BOARD_SMK37 && !defined(PLAT_HOST)
+        engine_key(trk, note, 1, vel);
+#else
         engine_key(trk, note, 1, 127);
+#endif
         chord_add(note);
         if (is_drum(trk)) {                      /* a drum key: its sound is the one shown (Steps with SEQ held; a
                                                   * black key on the sound pages picks the key the knobs edit) */
@@ -1236,8 +1250,15 @@ static void keyboard_down(int k)
                 ui.rem[i] = ui.chord[i];
             ui.nrem = (uint8_t)(ui.nchord > SN ? SN : ui.nchord);
         }
+#if BOARD_SMK37 && !defined(PLAT_HOST)
+        if (srec && !is_aux(sel_trk())) {
+            step_rec_key(note);
+            tpat(trk)->st[ui.cursor].vel = (uint8_t)vel;
+        }
+#else
         if (srec && !is_aux(sel_trk()))
             step_rec_key(note);
+#endif
     }
 }
 /* the Bar page, SEQ held: black keys 1-4 are the bars. One jumps there at the next bar line (and plays on through the
@@ -1423,7 +1444,11 @@ static void key_down(int k)
             int note = key_note(k);
             ui.kmode[k] = KM_STEPCHORD;
             ui.knote[k] = (uint8_t)note;
+#if BOARD_SMK37 && !defined(PLAT_HOST)
+            engine_key(trk, note, 1, smk_key_vel(k));
+#else
             engine_key(trk, note, 1, 127);
+#endif
             step_chord_key(note);
             return;
         }
@@ -3002,8 +3027,213 @@ static void save_key(int k)
     }
     act_save_slot(w);
 }
+#if BOARD_SMK37 && !defined(PLAT_HOST)
+static uint8_t smk_fader_bank, smk_fader_pickup = 0xFFu;
+
+static void smk_update_pad_grid(void)
+{
+    int grid = (steps_page(ui.page) && !ui.chordmode && !(ui.btn >> B_SEQ & 1u) &&
+                !ui.rec_armed && !seq.rec && !seq.rec_wait) ||
+               ui.page == P_ARRANGE || ui.page == P_SONG || ui.page == P_WEAVE ||
+               ui.page == P_GLFO || sel_trk() == AUX_WEAVE || (ui.btn >> B_SAVE & 1u);
+    smk_pad_grid = (uint8_t)(grid ? 1 : 0);
+}
+
+static void smk_extra_input(void)
+{
+    int32_t ext;
+    while ((ext = smk_extkey_take()) >= 0) {
+        uint8_t ek = (uint8_t)(ext >> 8), ev = (uint8_t)(ext & 0xFF);
+        int on = ev != 0, vel = ev ? (int)ev : 127;
+        int rel = (int)ek - (int)SMK_KEY_F3;
+        int trk = sel_trk(), srec = ui.rec_armed && !playing();
+        ui.act_t = plat_ms();
+        sp_in_t = ui.act_t;
+        ui.card = 0;
+        if (ui.ask)
+            continue;
+        if (trk == AUX_BRAIN) {
+            int note = clampi(KEY_BASE + rel + ui.oct * 12, 0, 127);
+            engine_brain_key(note, on);
+            if (on) {
+                chord_add(note);
+                for (int i = 0; i < SN && i < ui.nchord; i++)
+                    ui.rem[i] = ui.chord[i];
+                ui.nrem = (uint8_t)(ui.nchord > SN ? SN : ui.nchord);
+                if (srec)
+                    step_rec_key(note);
+            } else {
+                chord_del(note);
+                if (srec)
+                    step_rec_key_up();
+            }
+        } else if (trk == AUX_PUNCH || ui.page == P_THROWS) {
+            punch_key((int)(ek % 24u), on);
+        } else if (trk != AUX_WEAVE) {
+            int play_trk = is_aux(trk) ? inst_trk() : trk;
+            int note = is_drum(play_trk) ? (int)(ek % DL_NSOUND) + 1
+                                         : clampi(KEY_BASE + rel + ui.oct * 12, 0, 127);
+            engine_key(play_trk, note, on ? 1 : 0, on ? vel : 0);
+            if (on) {
+                chord_add(note);
+                if (!is_drum(play_trk) && !is_aux(trk)) {
+                    for (int i = 0; i < SN && i < ui.nchord; i++)
+                        ui.rem[i] = ui.chord[i];
+                    ui.nrem = (uint8_t)(ui.nchord > SN ? SN : ui.nchord);
+                }
+                if (srec && !is_aux(trk)) {
+                    step_rec_key(note);
+                    tpat(trk)->st[ui.cursor].vel = (uint8_t)vel;
+                }
+            } else {
+                chord_del(note);
+                if (srec && !is_aux(trk))
+                    step_rec_key_up();
+            }
+        }
+    }
+
+    {
+        static uint32_t raw_prev;
+        uint32_t raw = fm1_in.buttons, rch = raw ^ raw_prev, rise = rch & raw;
+        raw_prev = raw;
+        if (rise & (1u << SMK_BTN_LEFT)) {
+            ui.act_t = plat_ms();
+            sp_in_t = ui.act_t;
+            ui.card = 0;
+            if (!ui.ask && !lst.open)
+                page_turn(-1);
+        }
+        if (rise & (1u << SMK_BTN_RIGHT)) {
+            ui.act_t = plat_ms();
+            sp_in_t = ui.act_t;
+            ui.card = 0;
+            if (!ui.ask && !lst.open)
+                page_turn(1);
+        }
+        if (rise & (1u << SMK_BTN_FADER_BANK)) {
+            static const char *const FB_NAME[4] = {"T1-8 LEVEL", "T1-8 CUTOFF", "T1-8 SEND 1", "T1-8 SEND 2"};
+            smk_fader_bank = (uint8_t)((smk_fader_bank + 1u) & 3u);
+            smk_fader_pickup = 0xFFu;
+            ui.act_t = plat_ms();
+            sp_in_t = ui.act_t;
+            ui.card = 0;
+            say("FADERS", FB_NAME[smk_fader_bank]);
+        }
+
+        if (ui.frame >= 4u) {
+            static uint8_t fader_init, last_kb, fader_last[4];
+            static const uint8_t FB_PAR[4] = {TP_LEVEL, TP_CUT, TP_SEND1, TP_SEND2};
+            uint8_t kb = (uint8_t)((raw >> SMK_BTN_KNOB_BANK) & 1u);
+            int param = FB_PAR[smk_fader_bank & 3u];
+            if (!fader_init) {
+                for (int i = 0; i < 4; i++)
+                    fader_last[i] = fm1_in.fader[i];
+                smk_fader_pickup = 0xFFu;
+                last_kb = kb;
+                fader_init = 1;
+            } else {
+                if (kb != last_kb) {
+                    smk_fader_pickup = 0xFFu;
+                    last_kb = kb;
+                }
+                for (int i = 0; i < 4; i++) {
+                    uint8_t v8 = fm1_in.fader[i];
+                    int diff = (int)v8 - (int)fader_last[i];
+                    if (diff < 0)
+                        diff = -diff;
+                    if (diff < 2)
+                        continue;
+                    fader_last[i] = v8;
+                    {
+                        int t = (kb ? 4 : 0) + i;
+                        int v = clampi((int)v8, 0, 127);
+                        int cur = proj.trk[t].par[param];
+                        if (smk_fader_pickup & (1u << t)) {
+                            if (v - cur <= 6 && cur - v <= 6)
+                                smk_fader_pickup &= (uint8_t)~(1u << t);
+                            else
+                                continue;
+                        }
+                        if (v != cur) {
+                            undo_keep();
+                            set_tp(t, param, v);
+                            ui.act_t = plat_ms();
+                            mark_dirty();
+                        }
+                    }
+                }
+            }
+
+            {
+                static uint8_t pw_init, mw_init;
+                static int pw_center, pw_min, pw_max, pw_last_bend;
+                static int mw_min, mw_max, mw_last = -1;
+                int w0 = (int)fm1_in.wheel[0], w1 = (int)fm1_in.wheel[1];
+                if (!pw_init) {
+                    pw_center = w0;
+                    pw_min = w0 - 150;
+                    pw_max = w0 + 150;
+                    pw_init = 1;
+                } else {
+                    int d0 = w0 - pw_center, bend = 0;
+                    if (w0 < pw_min)
+                        pw_min = w0;
+                    if (w0 > pw_max)
+                        pw_max = w0;
+                    if (d0 > 24) {
+                        int span = pw_max - (pw_center + 24);
+                        if (span < 1)
+                            span = 1;
+                        bend = clampi((d0 - 24) * 8191 / span, 0, 8191);
+                    } else if (d0 < -24) {
+                        int span = (pw_center - 24) - pw_min;
+                        if (span < 1)
+                            span = 1;
+                        bend = clampi((d0 + 24) * 8192 / span, -8192, 0);
+                    }
+                    if (bend != pw_last_bend) {
+                        pw_last_bend = bend;
+                        bend_c[inst_trk()] = (int16_t)(bend * 200 / 8192);
+                    }
+                }
+                if (!mw_init) {
+                    mw_min = w1;
+                    mw_max = w1 + 200;
+                    mw_init = 1;
+                } else {
+                    int d1;
+                    if (w1 < mw_min)
+                        mw_min = w1;
+                    if (w1 > mw_max)
+                        mw_max = w1;
+                    d1 = w1 - (mw_min + 24);
+                    if (d1 > 0) {
+                        int span = mw_max - (mw_min + 24);
+                        int mod;
+                        if (span < 1)
+                            span = 1;
+                        mod = clampi(d1 * 127 / span, 0, 127);
+                        if (mod != mw_last) {
+                            mw_last = mod;
+                            set_tp(inst_trk(), TP_LAMT, mod);
+                        }
+                    } else if (mw_last > 0) {
+                        mw_last = 0;
+                        set_tp(inst_trk(), TP_LAMT, 0);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#endif
 static void input(void)
 {
+#if BOARD_SMK37 && !defined(PLAT_HOST)
+    smk_update_pad_grid();
+#endif
     uint32_t btn = plat_buttons(), keys = plat_keys(), ch, i;
     int32_t e, ev[NE];
     ch = btn ^ ui.btn;
@@ -3116,6 +3346,10 @@ static void input(void)
         }
     if (btn || keys || ch)
         ui.act_t = plat_ms();
+#if BOARD_SMK37 && !defined(PLAT_HOST)
+    smk_extra_input();
+    smk_update_pad_grid();
+#endif
     if (ui.ask)
         return;
     if ((e = ev[EN_SELECT]) != 0 && ui.lockpg) {  /* the lock editor: the module's other pages (the track's own) */

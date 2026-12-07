@@ -32,12 +32,21 @@
 #define SMP_NUSER 32                      /* the user bank's slots (user 1 is index SMP_NFACT, as before) */
 #define SMP_NAME 12
 #define SMP_NREG 3                        /* the bank's windows, in the order it fills them */
+#if BOARD_SMK37
+#define SMP_REG0 0xD4000u                 /* PLAT_XDATA0 above store objects: 64 KB */
+#define SMP_REG0_SIZE (64u * 1024u)
+#define SMP_REG1 0xE4000u                 /* PLAT_XDATA0 second window: 16 KB */
+#define SMP_REG1_SIZE 0x4000u
+#define SMP_REG2 0xE8000u                 /* PLAT_XDATA0 third window: 8 KB */
+#define SMP_REG2_SIZE 0x2000u
+#else
 #define SMP_REG0 0xC1000u                 /* the data area after the projects, up to the calibration: 108 KB */
 #define SMP_REG0_SIZE 0x1B000u
 #define SMP_REG1 0xE5000u                 /* PLAT_XDATA1: 92 KB */
 #define SMP_REG1_SIZE 0x17000u
 #define SMP_REG2 0x93000u                 /* PLAT_XDATA0: 16 KB */
 #define SMP_REG2_SIZE 0x4000u
+#endif
 #define SMP_BANK_SIZE (SMP_REG0_SIZE + SMP_REG1_SIZE + SMP_REG2_SIZE)   /* 216 KB */
 #define SMP_BANK_BASE SMP_REG0            /* flash offset of the bank's header */
 #define SMP_BANK_HDR 2048u                /* the header; the data follows */

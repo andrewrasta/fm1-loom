@@ -47,6 +47,7 @@ On Linux x86-64 the toolchain runs natively and Docker is not needed.
 
 ```
 ./build.sh                    # the firmware: app/build/loom.fwsc
+./build.sh smk37 pro          # M-VAVE SMK-37 Pro: app/build/loom-smk37.fwsc (also elite, mke, all; see SMK37.md)
 ./build.sh --host             # the host simulator: app/build/host/loom_host
 ./build.sh --web              # the browser emulator: app/build/emu/ (LOOM-8's own page, app/web/emu/)
 ```

@@ -59,6 +59,12 @@ if [ -f $B/loom.fwsc ]; then
 else
     echo "  skip update path (no $B/loom.fwsc: ./build.sh)"
 fi
+if [ -f $B/loom-smk37.fwsc ] && [ -f $B/loader/ota-smk37.bin ]; then
+    run ota-entry-smk sh -c "$CC -w -DBOARD_SMK37=1 -Ibsp/chip -Ibase/bsp/chip -o $OUT/ota_smk_test base/tests/ota_test.c && $OUT/ota_smk_test $B/loom-smk37.fwsc"
+    run update-loader-smk sh -c "head -c 200000 $B/loom.bin > $OUT/old_smk_app.bin && \
+        $PY base/tools/fm1pkg_make.py --board smk37 $OUT/old_smk_app.bin $B/loader/ota-smk37.bin $OUT/old-smk37.fwsc >/dev/null && \
+        $CC -w -DBOARD_SMK37=1 -Ibsp/chip -Ibase/bsp/chip -o $OUT/ldr_smk_test base/tests/ldr_test.c && $OUT/ldr_smk_test $OUT/old-smk37.fwsc $B/loom-smk37.fwsc"
+fi
 run host-build sh build.sh --host
 # a bank image larger than the bank's windows is refused by the simulator's loader (as the tool and the FM-1 refuse it)
 run bank-too-big sh -c "mkdir -p $OUT/big && head -c 221185 /dev/zero > $OUT/big.bin && \

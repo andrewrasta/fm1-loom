@@ -10,6 +10,14 @@ cd "$(dirname "$0")"
 export JIELI_TOOLCHAIN="${JIELI_TOOLCHAIN:-$HOME/.jieli/toolchain}"
 export AC79_SDK="${AC79_SDK:-$HOME/fw-AC79_AIoT_SDK}"
 PY="${PYTHON:-python3}"
+if [ -z "${PYTHON:-}" ] && ! "$PY" -c 'import PIL' 2>/dev/null; then
+    for _p in "$HOME/.venv-fw/bin/python3" "$HOME/.fm1-venv/bin/python3"; do
+        if [ -x "$_p" ] && "$_p" -c 'import PIL' 2>/dev/null; then
+            PY="$_p"
+            break
+        fi
+    done
+fi
 [ -f base/tools/build.py ] || { echo "build.sh: no fm1-base in base/ (git submodule update --init --recursive)"; exit 1; }
 "$PY" -c 'import PIL' 2>/dev/null || { echo "build.sh: $PY has no Pillow (pip3 install Pillow)"; exit 1; }
 if [ "${1:-}" = "--demo" ]; then             # a demo build: screen mirroring for the viewer (base/web/mirror,
@@ -22,5 +30,20 @@ if [ "${1:-}" = "--demo" ]; then             # a demo build: screen mirroring fo
     sed 's/{{NAME}}/LOOM-8/g' base/web/mirror/index.html > build/mirror/index.html
     echo "mirror   $(pwd)/build/mirror/index.html"
     exit 0
+fi
+if [ "${1:-}" = "smk37" ]; then
+    shift
+    MODEL_ARG="${1:-pro}"
+    [ $# -gt 0 ] && shift
+    if [ "$MODEL_ARG" = "all" ]; then
+        for m in pro elite mke; do
+            "$PY" base/tools/build.py app --board smk37 --model "$m" "$@"
+        done
+        exit 0
+    fi
+    exec "$PY" base/tools/build.py app --board smk37 --model "$MODEL_ARG" "$@"
+fi
+if [ "${BOARD:-}" = "smk37" ]; then
+    exec "$PY" base/tools/build.py app --board smk37 --model "${MODEL:-pro}" "$@"
 fi
 exec "$PY" base/tools/build.py app "$@"

@@ -1,0 +1,47 @@
+# SMK-37 Port Configuration for LOOM-8 (fm1-loom)
+copyright: "Ported to the M-Vave SMK-37 by andrii.tsyhanok (ra5ta)."
+delivery:
+  mode: upstream
+  branch: smk37
+package:
+  stem: loom-smk37
+  models: [pro, elite, mke]
+data:
+  family: "LOOM8"
+  untagged_ok: false
+keys:
+  middle_27: fm1
+  outer_10: extend
+  velocity: true
+pads:
+  role: white_keys
+  velocity: true
+  colours: screen
+  grid_order: reading
+faders:
+  mode: banked
+  banks:
+    - name: LEVELS
+      targets: "Track levels (1-4 / 5-8)"
+    - name: MACROS
+      targets: "Track macros / filter cutoff"
+    - name: REVERB
+      targets: "Reverb sends (FX II)"
+    - name: DELAY
+      targets: "Delay sends (FX I)"
+  soft_takeover: true
+wheels:
+  pitch:
+    mode: pitch_bend
+    range_semitones: 2
+  mod:
+    mode: vibrato_and_cc1
+  self_calibrating: true
+knobs:
+  layout: fm1
+  labels: "K5-K8"
+buttons:
+  top_14: printed
+  knob_bank: shift_menu
+  fader_bank: cycle_fader_bank
+  arrows: page_turn
