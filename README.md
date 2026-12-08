@@ -11,6 +11,7 @@ from [Felucca](https://github.com/hugelton/Felucca) by Leo Kuroshita (Hügelton 
 discipline and Polly's menu paradigm.
 
 - **Read the manual**: [docs/MANUAL.md](docs/MANUAL.md), with a ten-minute quick start, every page and gesture, and screenshots
+- **M-VAVE SMK-37 port (Pro / Elite / MKE)**: [SMK37.md](SMK37.md), with SMK-37 build instructions, control mapping, and flash layout
 - **Try it in your browser** (no FM-1 needed): <https://charlesvestal.github.io/fm1-loom/emu/>
 - **Install it** (Chrome or Edge, with the FM-1 plugged in): <https://charlesvestal.github.io/fm1-loom/install/>
 - **Download the firmware file**: [releases](https://github.com/charlesvestal/fm1-loom/releases)

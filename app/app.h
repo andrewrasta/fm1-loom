@@ -33,6 +33,12 @@
  * what a development build saved in slots 1 to 3 and the presets carry over (the sample bank moved: upload it
  * again) */
 #define NPROJ 3                         /* project slots in flash */
+#ifndef PLAT_SPARE
+#define PLAT_SPARE __attribute__((section(".noinit")))
+#endif
+#ifndef plat_cpu_396
+static inline int plat_cpu_396(void) { return 0; }
+#endif
 #define PROJ_NOSLOT 0xFFu                /* proj_slot of a new project when every slot is taken: SAVE TO gives it one */
 #define PROJ_NOBJ 7
 /* OBJ_UP0, OBJ_UP1: the user presets, 32 each (presets format 19, 2026-11-27: 64 of them; the presets object the kits
@@ -40,31 +46,41 @@
  * Felucca's settings pair under its old id is read as none once, and made again) */
 enum { OBJ_PANEL, OBJ_PRESETS, OBJ_PROJ0, OBJ_UP0 = OBJ_PROJ0 + NPROJ * PROJ_NOBJ, OBJ_UP1, OBJ_BLE, OBJ_NOBJ };
 #define OBJ_PROJ(slot, k) (OBJ_PROJ0 + (slot) * PROJ_NOBJ + (k))
+#if BOARD_SMK37
+#define APP_STORE_MAP {0x9D000u, 0x9F000u, \
+    0xA1000u, 0xA1000u, 0xA1000u, 0xA1000u, 0xA1000u, 0xA1000u, 0xA1000u, \
+    0xA1000u, 0xA1000u, 0xA1000u, 0xA1000u, 0xA1000u, 0xA1000u, 0xA1000u, \
+    0xA1000u, 0xA1000u, 0xA1000u, 0xA1000u, 0xA1000u, 0xA1000u, 0xA1000u, \
+    0xA1000u, 0xA1000u, \
+    0xB1000u}
+#define APP_STORE_POOL
+#define APP_STORE_POOL_BASE 0xA1000u
+#define APP_STORE_POOL_N 14u
+#define APP_STORE_POOL_OLD 0u
+#define APP_STORE_POOL_OBJ0 OBJ_PROJ0
+#define APP_STORE_POOL_OBJN (NPROJ * PROJ_NOBJ + 2)
+#define APP_RES_BASE 0xC2000u
+#define APP_RES_SECTORS 22u
+#define APP_STORE_POOL_EMPTY(obj, p, n) \
+    ((n) == 4u && ((obj) - OBJ_PROJ0) % PROJ_NOBJ >= 2u && (p)[0] == 2u && !(p)[1] && !(p)[2] && !(p)[3])
+#else
 #define APP_STORE_MAP {0xDC000u, 0xDE000u, \
     0x97000u, 0x99000u, 0x9B000u, 0x9D000u, 0x9F000u, 0xA1000u, 0xA3000u, \
     0xA5000u, 0xA7000u, 0xA9000u, 0xAB000u, 0xAD000u, 0xAF000u, 0xB1000u, \
     0xB3000u, 0xB5000u, 0xB7000u, 0xB9000u, 0xBB000u, 0xBD000u, 0xBF000u, \
     0x97000u, 0x97000u,                 /* OBJ_UP0, OBJ_UP1: pooled (storage.c: no pair; not read) */ \
     0xFC000u}                          /* OBJ_BLE: the radio's address and pairing, in Felucca's settings pair */
-/* the projects' objects pooled (fm1-base storage.c, 2026-10-31): 20 sectors from 0x97000 for the three slots' 21
- * objects, which until 0.12 had a pair each (42 sectors, to 0xC0FFF: the map above, kept for that), so a project of a
- * few KB takes two sectors and the slots share the room; three of 15 KB packed always fit (MEMORY FULL past the room:
- * project.c). The A/B pairs' copies move into the pool at the first boot (st_pool_boot); 0xAB000..0xC0FFF (22
- * sectors, 88 KB) are then free for the 909 samples' resource region */
 #define APP_STORE_POOL
 #define APP_STORE_POOL_BASE 0x97000u
 #define APP_STORE_POOL_N 20u
 #define APP_STORE_POOL_OLD 42u
 #define APP_STORE_POOL_OBJ0 OBJ_PROJ0
 #define APP_STORE_POOL_OBJN (NPROJ * PROJ_NOBJ + 2)   /* (and OBJ_UP0, OBJ_UP1) */
-/* up to 0.12 a save wrote every stream object past the packed stream as its format word alone (project.c st_flush:
- * PROJ_STREAM, 4 bytes): nothing to keep, so not moved into the pool (a stream object holds data after the word) */
-/* the resource region (fm1-base device/res.c; fm1.toml resources): the 909 cymbals' samples (tools/gen_909res.py), in
- * the sectors the pool freed */
 #define APP_RES_BASE 0xAB000u
 #define APP_RES_SECTORS 22u
 #define APP_STORE_POOL_EMPTY(obj, p, n) \
     ((n) == 4u && ((obj) - OBJ_PROJ0) % PROJ_NOBJ >= 2u && (p)[0] == 2u && !(p)[1] && !(p)[2] && !(p)[3])
+#endif
 
 /* backup and restore over USB (fm1-base's backup.c; base/tools/fm1_backup.py, base/web/backup): the user presets
  * and the three project slots, all or nothing. Not the user sample bank (raw flash, not store objects: its source is

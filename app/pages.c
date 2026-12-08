@@ -778,7 +778,14 @@ static step_t *chord_step(int t, int i)              /* chord mode's held cell i
 {
     return pat_stw(&pats, &pats.pat[is_seqt(t) ? t : 0][ui.chord_pat % NPATT], (ui.chord_bar * 16 + i) % NSTEP);
 }
+#if BOARD_SMK37 && !defined(PLAT_HOST)
+static int home_held(void)
+{
+    return ((ui.btn >> B_HOME) & 1u) || ((fm1_in.buttons >> SMK_BTN_KNOB_BANK) & 1u);
+}
+#else
 static int home_held(void) { return ui.btn >> B_HOME & 1u; }
+#endif
 /* REC's MODE: 0 auto (no bit: a project saved before it was there opens in it), 1 overdub (proj.rsv[3] REC_OVERDUB),
  * 2 replace (rsv[2] bit 0), 3 extend (rsv[3] REC_EXTEND): seq.rec_auto, rec_replace, rec_extend */
 static int rec_mode(void)
@@ -2940,7 +2947,11 @@ static void page_footer(char *t)
         else if (ui.lockpg)
             s_cat(t, "KNOBS lock|SELECT page|SEL hold and turn to clear");
         else if (ui.trickpg)
+#if BOARD_SMK37
+            s_cat(t, "K5 K7 trick|K6 K8 value");
+#else
             s_cat(t, "KNOB 1 3 trick|KNOB 2 4 value");
+#endif
         else if (ui.chordmode && ui.page == P_STEPS)
             s_cat(t, ui.chord_pool ? "KEYS choose notes|SEQ exit" : "KEYS choose chord|SEQ exit");
         else if (ui.len_key && (ui.held >> (ui.len_key - 1) & 1u))
@@ -3090,8 +3101,14 @@ static void enc_line(char *t)
 #define BOT_X 6
 #define BOT_W 228
 #define BOT_PARTS 8
+#if BOARD_SMK37
+static const char *const CTL_WORD[] = {"SELECT", "ALGO", "PRESET", "SEL", "HOME", "REC", "PLAY", "OCT", "KEYS", "WHITE",
+                                       "BLACK", "SAVE", "EDIT", "SEQ", "ENV", "FX", "LFO", "ARP", "GLO", "KNOBS",
+                                       "K5", "K6", "K7", "K8"};
+#else
 static const char *const CTL_WORD[] = {"SELECT", "ALGO", "PRESET", "SEL", "HOME", "REC", "PLAY", "OCT", "KEYS", "WHITE",
                                        "BLACK", "SAVE", "EDIT", "SEQ", "ENV", "FX", "LFO", "ARP", "GLO", "KNOBS"};
+#endif
 static int ctl_is(const char *s, uint32_t n)
 {
     for (uint32_t i = 0; i < sizeof CTL_WORD / sizeof CTL_WORD[0]; i++) {
@@ -3139,7 +3156,12 @@ static int32_t bot_part(int32_t x, int32_t y, const char *s, uint32_t n, const f
             for (k = 0; k < i - a && k < sizeof b - 1u; k++)
                 b[k] = s[a + k];
             b[k] = 0;
+#if BOARD_SMK37
+            int enc = s_eq(b, "SELECT") || s_eq(b, "ALGO") || s_eq(b, "PRESET") || s_eq(b, "KNOBS") ||
+                      (b[0] == 'K' && b[1] >= '5' && b[1] <= '8' && !b[2]);
+#else
             int enc = s_eq(b, "SELECT") || s_eq(b, "ALGO") || s_eq(b, "PRESET") || s_eq(b, "KNOBS");
+#endif
             int32_t pad = enc ? BOT_PAD_E : BOT_PAD;
             w = text_w(&FONT_XS, b) + 2 * pad;
             if (draw) {

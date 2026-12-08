@@ -42,13 +42,19 @@
 #define SMP_NENT (SMP_NUSER + SMP_NFENT)  /* the bank's entries: the user slots and the factory set's */
 #define SMP_NAME 12
 #define SMP_NREG 2                        /* the bank's windows, in the order it fills them */
+#if BOARD_SMK37
+#define SMP_REG0 0xD8000u                 /* PLAT_XDATA0 after 909 resources (0xC2000..0xD7FFF): 56 KB */
+#define SMP_REG0_SIZE 0xE000u
+#define SMP_REG1 0xE6000u                 /* PLAT_XDATA0 tail: 16 KB */
+#define SMP_REG1_SIZE 0x4000u
+#else
 #define SMP_REG0 0xC1000u                 /* the data area after the projects, up to the calibration: 108 KB */
 #define SMP_REG0_SIZE 0x1B000u
 #define SMP_REG1 0xE5000u                 /* PLAT_XDATA1: 92 KB */
 #define SMP_REG1_SIZE 0x17000u
-#define SMP_BANK_SIZE (SMP_REG0_SIZE + SMP_REG1_SIZE)   /* 200 KB */
-#define SMP_BANK_SIZE_OLD (SMP_BANK_SIZE + 0x4000u)     /* the size a bank before 0.19 was made for (216 KB: with
-                                                         * PLAT_XDATA0), read when its data fits SMP_BANK_SIZE */
+#endif
+#define SMP_BANK_SIZE (SMP_REG0_SIZE + SMP_REG1_SIZE)
+#define SMP_BANK_SIZE_OLD (SMP_BANK_SIZE + 0x4000u)
 #define SMP_BANK_BASE SMP_REG0            /* flash offset of the bank's header */
 #define SMP_BANK_HDR 2048u                /* the header; the data follows */
 #define SMP_BANK_MAGIC 0x504D534Cu        /* "LSMP" */

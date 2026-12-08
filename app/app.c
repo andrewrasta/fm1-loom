@@ -29,11 +29,17 @@ static int load_force = -1;             /* the script's "load N": the guard sees
 #endif
 
 _Static_assert(OBJ_NOBJ == 26 && OBJ_PROJ0 == 2, "the store map lists every object (APP_STORE_MAP)");
+#if BOARD_SMK37
+_Static_assert(SMP_REG0 == 0xD8000u && SMP_REG0 + SMP_REG0_SIZE == SMP_REG1 &&
+               SMP_REG1 + SMP_REG1_SIZE <= PLAT_XDATA0_HI,
+               "SMK-37 user sample bank windows fit in PLAT_XDATA0 after 909 resources");
+#else
 _Static_assert(SMP_REG0 >= 0xC1000u && SMP_REG0 + SMP_REG0_SIZE <= 0xDC000u && SMP_REG0 >= PLAT_DATA_LO,
                "the user sample bank's first window between the project slots and the panel calibration");
 _Static_assert(SMP_REG1 == PLAT_XDATA1_LO && SMP_REG1 + SMP_REG1_SIZE == PLAT_XDATA1_HI,
                "the user sample bank's other window: fm1-base's extra window XDATA1, whole (plat.h)");
 _Static_assert(PLAT_XDATA0_LO == PLAT_XDATA0_HI, "no XDATA0: the app area reaches 0x97000 (fm1.toml app_end)");
+#endif
 _Static_assert(SMP_HDR_USED <= SMP_BANK_HDR, "the bank's entries fit its header");
 
 /* no store object (the calibration, the presets, the projects: APP_STORE_MAP, two sectors each) in a window of the
@@ -57,6 +63,39 @@ void loom_lights(uint32_t buttons, uint32_t keys, int glow, uint32_t dim_keys, i
         dim = (dim & ~play) | (dim & play ? LED_PLAY_GREEN : 0u);
     }
     plat_lights(b, keys, dim, dim_keys & ~keys, glow || dim_keys ? 2 : 0);
+#if BOARD_SMK37 && !defined(PLAT_HOST)
+    {
+        uint16_t ink = trk_ink(sel_trk());
+        uint8_t ir = (uint8_t)(((ink >> 11) & 31u) * 255u / 31u);
+        uint8_t ig = (uint8_t)(((ink >> 5) & 63u) * 255u / 63u);
+        uint8_t ib = (uint8_t)((ink & 31u) * 255u / 31u);
+        int fb_held = (fm1_in.buttons & (1u << SMK_BTN_FADER_BANK)) != 0;
+        for (int i = 0; i < 16; i++) {
+            uint32_t km = 1u << WHITE_K[i];
+            uint8_t r = 0, g = 0, bl = 0;
+            if (fb_held && i < 4) {
+                if (i == (int)(smk_fader_bank & 3u)) {
+                    r = 80; g = 60; bl = 10;
+                } else {
+                    r = 16; g = 12; bl = 2;
+                }
+            } else if (keys & km) {
+                if (steps_page(ui.page) && playing() && is_seqt(sel_trk()) &&
+                    ui.bar * 16 + i == eng_step[sel_trk()]) {
+                    r = 80; g = 80; bl = 80;
+                } else {
+                    r = (uint8_t)(ir >> 2); g = (uint8_t)(ig >> 2); bl = (uint8_t)(ib >> 2);
+                }
+            } else if (dim_keys & km) {
+                r = (uint8_t)(ir >> 4); g = (uint8_t)(ig >> 4); bl = (uint8_t)(ib >> 4);
+            } else if (proj.lights) {
+                r = (uint8_t)(ir >> 6); g = (uint8_t)(ig >> 6); bl = (uint8_t)(ib >> 6);
+            }
+            padled_set(i, r, g, bl);
+        }
+        padled_flush();
+    }
+#endif
 }
 
 /* what the resource region holds (res.c), found again: before the splash, and by app_ui_init (the installer may have
