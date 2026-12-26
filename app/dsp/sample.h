@@ -42,10 +42,24 @@
 #define SMP_NENT (SMP_NUSER + SMP_NFENT)  /* the bank's entries: the user slots and the factory set's */
 #define SMP_NAME 12
 #define SMP_NREG 2                        /* the bank's windows, in the order it fills them */
+#if PLAT_SMK37
+#if FM1B_SD
+#define SMP_REG0 0xD4000u                 /* SMK-37 SD: PLAT_DATA after res+store (0xD4000..0xE9FFF): 88 KB */
+#define SMP_REG0_SIZE 0x16000u
+#define SMP_REG1 0xB0000u                 /* SMK-37 SD: PLAT_XDATA1 after FL_OWNER 0xAF000 (0xB0000..0xBAFFF): 44 KB */
+#define SMP_REG1_SIZE 0xB000u
+#else
+#define SMP_REG0 0x9D000u                 /* SMK-37: 0x9D000..0xAEFFF (below FL_OWNER 0xAF000): 72 KB */
+#define SMP_REG0_SIZE (18u * 4096u)
+#define SMP_REG1 0xB0000u                 /* SMK-37: 0xB0000..0xBAFFF (above FL_OWNER, below FL_OTA): 44 KB */
+#define SMP_REG1_SIZE (11u * 4096u)
+#endif
+#else
 #define SMP_REG0 0xC1000u                 /* the data area after the projects, up to the calibration: 108 KB */
 #define SMP_REG0_SIZE 0x1B000u
 #define SMP_REG1 0xE5000u                 /* PLAT_XDATA1: 92 KB */
 #define SMP_REG1_SIZE 0x17000u
+#endif
 #define SMP_BANK_SIZE (SMP_REG0_SIZE + SMP_REG1_SIZE)   /* 200 KB */
 #define SMP_BANK_SIZE_OLD (SMP_BANK_SIZE + 0x4000u)     /* the size a bank before 0.19 was made for (216 KB: with
                                                          * PLAT_XDATA0), read when its data fits SMP_BANK_SIZE */

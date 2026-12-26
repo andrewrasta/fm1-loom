@@ -10,11 +10,20 @@ the flash, the others on the card: app/lproj.c; the cymbals packed files on the 
 while a kit uses them: app/lcard.c)."""
 import os
 
+smk = os.environ.get("FM1B_BOARD") == "smk37"
+if smk and os.environ.get("LOOM_CARD") != "1":
+    print('id_prefix = "FM-1_1"')
+    print("app_end = 0x9D000")
+    print("resources_base = 0xD4000")
+    print('boot_pack = true')
+
 if os.environ.get("LOOM_CARD") == "1":
     print('name = "loom-card"')
-    print('id_prefix = "FM-1_16"')
+    print('id_prefix = "%s"' % ("FM-1_6" if smk else "FM-1_16"))
     print('usb_product = "LOOM-8 SD FM-1"')
     print("sd = true")
+    if smk:
+        print('boot_pack = true')
     # crash records not kept across power-offs (fm1-base crash_history, off by default): its 2.2 KB of flash for the
     # card sample folder (fm1-base lib/cards/clib.c, 2026-12-06); the crash screen stays
     print("crash_history = %s" % ("true" if os.environ.get("LOOM_CRASH_HIST") == "1" else "false"))   # (LOOM_CRASH_HIST=1: a
@@ -32,10 +41,13 @@ if os.environ.get("LOOM_CARD") == "1":
     # to the resource region at 0xB3000 are the card's start cache's too (app/lcard.c LC_WIN2): a release leaves the
     # diagnostics out (app/diag.h), 6 sectors (8 until 2026-12-12: one to the USB MIDI host, one on 2026-12-13 to the
     # steps' moves, AUDITION and MIDI in on time); a development build 5
-    print("app_end = %s" % ("0xAD000" if os.environ.get("LOOM_RELEASE") == "1" else "0xAE000"))
+    if smk:
+        print("app_end = 0xAC000")
+    else:
+        print("app_end = %s" % ("0xAD000" if os.environ.get("LOOM_RELEASE") == "1" else "0xAE000"))
     # the resource region without the 909 cymbals (their files on the card: tools/factory_files.py)
     print('resources_what = "the jacquard wavetables and the large text"')
-    print("resources_base = 0xB3000")     # (app.h's second APP_RES_BASE)
+    print("resources_base = %s" % ("0xC2000" if smk else "0xB3000"))     # (app.h's second APP_RES_BASE)
     # card samples from fm1-base (lib/cards, docs/CARD-SAMPLES.md): the folder /samples, its files by name, a number
     # a project's sample (LOOM-8's user slots: smp_factory() + j), copies at lower rates for notes pitched up
     print("card_samples = true")

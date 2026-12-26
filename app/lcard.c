@@ -11,6 +11,14 @@ void app_blit_gap(void);                          /* (app.c: the streams refille
 #include "lmulti.c"                               /* the multisample engine's instruments and regions */
 
 /* the bank's windows: the start store's flash */
+#if PLAT_SMK37
+void lcard_init(void)
+{
+    static const cs_win_t w[2] = {{SMP_REG0, SMP_REG0_SIZE / 4096u}, {SMP_REG1, SMP_REG1_SIZE / 4096u}};
+    cse_init(w, 2, loom_io_buf, smp_cs, NCS);
+    cse_scan();
+}
+#else
 #define LC_WIN2 0xB3000u                         /* (and from the app area's end to the resource region: the code's
                                                   * spare, tools/card_conf.py app_end) */
 _Static_assert(FM1B_APP_END <= LC_WIN2 && APP_RES_BASE == LC_WIN2, "the start cache's window after the code");
@@ -21,6 +29,7 @@ void lcard_init(void)
     cse_init(w, FM1B_APP_END < LC_WIN2 ? 3 : 2, loom_io_buf, smp_cs, NCS);
     cse_scan();
 }
+#endif
 
 /* number j as base has it, for the voices (silent while its file is not on the card, its name kept) */
 void app_card_slot(int j)

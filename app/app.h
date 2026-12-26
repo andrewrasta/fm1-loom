@@ -56,12 +56,30 @@ enum { OBJ_PANEL, OBJ_PRESETS, OBJ_PROJ0, OBJ_UP0 = OBJ_PROJ0 + NPLACE * PROJ_NO
  * the open one; which slot is in the first place: its settings' rsv[0] high nibble, PROJ_TAG) */
 #define PROJ_PLACE(slot) ((slot) < NPLACE ? (slot) : 0)
 #define OBJ_SLOT(slot, k) OBJ_PROJ(PROJ_PLACE(slot), k)
+#if PLAT_SMK37
+#if FM1B_SD
+#define APP_STORE_MAP {0xC6000u, 0xC8000u, \
+    0xCA000u, 0xCA000u, 0xCA000u, 0xCA000u, 0xCA000u, 0xCA000u, 0xCA000u, \
+    0xCA000u, 0xCA000u, 0xCA000u, 0xCA000u, 0xCA000u, 0xCA000u, 0xCA000u, \
+    0xCA000u, 0xCA000u, 0xCA000u, 0xCA000u, 0xCA000u, 0xCA000u, 0xCA000u, \
+    0xCA000u, 0xCA000u, \
+    0xEB000u}
+#else
+#define APP_STORE_MAP {0xC2000u, 0xC4000u, \
+    0xC6000u, 0xC6000u, 0xC6000u, 0xC6000u, 0xC6000u, 0xC6000u, 0xC6000u, \
+    0xC6000u, 0xC6000u, 0xC6000u, 0xC6000u, 0xC6000u, 0xC6000u, 0xC6000u, \
+    0xC6000u, 0xC6000u, 0xC6000u, 0xC6000u, 0xC6000u, 0xC6000u, 0xC6000u, \
+    0xC6000u, 0xC6000u, \
+    0xEB000u}
+#endif
+#else
 #define APP_STORE_MAP {0xDC000u, 0xDE000u, \
     0x97000u, 0x99000u, 0x9B000u, 0x9D000u, 0x9F000u, 0xA1000u, 0xA3000u, \
     0xA5000u, 0xA7000u, 0xA9000u, 0xAB000u, 0xAD000u, 0xAF000u, 0xB1000u, \
     0xB3000u, 0xB5000u, 0xB7000u, 0xB9000u, 0xBB000u, 0xBD000u, 0xBF000u, \
     0x97000u, 0x97000u,                 /* OBJ_UP0, OBJ_UP1: pooled (storage.c: no pair; not read) */ \
     0xFC000u}                          /* OBJ_BLE: the radio's address and pairing, in Felucca's settings pair */
+#endif
 /* the projects' objects pooled (fm1-base storage.c, 2026-10-31): 20 sectors from 0x97000 for the three slots' 21
  * objects, which until 0.12 had a pair each (42 sectors, to 0xC0FFF: the map above, kept for that), so a project of a
  * few KB takes two sectors and the slots share the room; three of 15 KB packed always fit (MEMORY FULL past the room:
@@ -142,15 +160,27 @@ static void lcard_saved(int slot);                      /* ... saved */
 static void lcard_keep(int g, int trk);                 /* a preset (g) or a kit (NUSER_PRESETS + k) saved from trk */
 static void lcard_bring(int g, int trk);                /* ... loaded on trk */
 const char *card_pick_name(int trk, int p);      /* the file the sample knob shows while it turns (ui.c), or 0 */
+#if PLAT_SMK37
+#define APP_STORE_POOL_BASE 0xCA000u
+#define APP_STORE_POOL_N 10u
+#define APP_STORE_POOL_OLD 0u
+#else
 #define APP_STORE_POOL_BASE 0xB7000u
 #define APP_STORE_POOL_N 10u
 #define APP_STORE_POOL_OLD 10u
+#endif
 #else
 #define LOOM_CARD 0
 #define NPROJ NPLACE                     /* project slots, each in its place in the flash */
+#if PLAT_SMK37
+#define APP_STORE_POOL_BASE 0xC6000u
+#define APP_STORE_POOL_N 14u
+#define APP_STORE_POOL_OLD 0u
+#else
 #define APP_STORE_POOL_BASE 0x97000u
 #define APP_STORE_POOL_N 20u
 #define APP_STORE_POOL_OLD 42u
+#endif
 #endif
 #ifndef CYMBALS_OK
 #define CYMBALS_OK() d909_res_ok()                /* the 909 cymbals there (the card build's: lcard.c) */
@@ -161,6 +191,15 @@ const char *card_pick_name(int trk, int p);      /* the file the sample knob sho
  * PROJ_STREAM, 4 bytes): nothing to keep, so not moved into the pool (a stream object holds data after the word) */
 /* the resource region (fm1-base device/res.c; fm1.toml resources): the 909 cymbals' samples (tools/gen_909res.py), in
  * the sectors the pool freed */
+#if PLAT_SMK37
+#if !FM1B_SD
+#define APP_RES_BASE 0xD4000u
+#define APP_RES_SECTORS 22u
+#else
+#define APP_RES_BASE 0xC2000u
+#define APP_RES_SECTORS 4u
+#endif
+#else
 #if !FM1B_SD                                     /* (the first: base/tools/build.py reads it) */
 #define APP_RES_BASE 0xAB000u
 #define APP_RES_SECTORS 22u
@@ -168,6 +207,7 @@ const char *card_pick_name(int trk, int p);      /* the file the sample knob sho
                                                   * tools/card_conf.py resources_base says it) */
 #define APP_RES_BASE 0xB3000u
 #define APP_RES_SECTORS 4u
+#endif
 #endif
 #define APP_STORE_POOL_EMPTY(obj, p, n) \
     ((n) == 4u && ((obj) - OBJ_PROJ0) % PROJ_NOBJ >= 2u && (p)[0] == 2u && !(p)[1] && !(p)[2] && !(p)[3])
