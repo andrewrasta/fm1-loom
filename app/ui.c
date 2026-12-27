@@ -7102,6 +7102,71 @@ static void input(void)
                     key_up((int)i);
             }
         }
+#if PLAT_SMK37
+    {
+        /* Outer 10 SMK-37 keys: 0..4 = C3..E3 (below FM-1 F3) and 32..36 = G#5..C6 (above FM-1 G5). */
+        static uint16_t ext_prev;
+        static uint8_t ext_on[10], ext_note[10], ext_trk[10], ext_brain[10];
+        uint64_t k37 = plat_keys37();
+        uint16_t ext_now = (uint16_t)((k37 & 0x1Fu) | (((k37 >> 32) & 0x1Fu) << 5));
+        uint16_t ext_ch = (uint16_t)(ext_now ^ ext_prev);
+        ext_prev = ext_now;
+        for (int s = 0; s < 10; s++) {
+            if (!(ext_ch >> s & 1u))
+                continue;
+            int k = s < 5 ? s : 27 + s;
+            if (ext_now >> s & 1u) {
+                if (ui.ask || lst.open)
+                    continue;
+                ui.card = 0;
+                ui.btn_used |= btn;
+                int trk = sel_trk();
+                int note = clampi(KEY_BASE - 5 + k + ui.oct * 12, 0, 127);
+                int vel = plat_key_vel(k);
+                if (vel <= 0)
+                    vel = 100;
+                if (trk == AUX_BRAIN) {
+                    ext_on[s] = 1;
+                    ext_brain[s] = 1;
+                    ext_note[s] = (uint8_t)note;
+                    engine_brain_key(note, 1);
+                    chord_remember(note);
+                    if (ui.rec_armed && !playing())
+                        step_rec_key(note);
+                } else {
+                    if (is_aux(trk))
+                        trk = inst_trk();
+                    int play_note = is_drum(trk) ? (k % 16) + 1 : note;
+                    ext_on[s] = 1;
+                    ext_brain[s] = 0;
+                    ext_trk[s] = (uint8_t)trk;
+                    ext_note[s] = (uint8_t)play_note;
+                    engine_key(trk, play_note, 1, vel);
+                    chord_add(play_note);
+                    if (!is_drum(trk) && !is_aux(sel_trk())) {
+                        chord_remember(play_note);
+                        if (ui.page == P_EUC && eu_get(trk, EU_PULSES))
+                            eu_put(trk, EU_NOTE, play_note);
+                    }
+                    if (ui.rec_armed && !playing() && !is_aux(sel_trk()))
+                        step_rec_key(play_note);
+                }
+            } else if (ext_on[s]) {
+                ext_on[s] = 0;
+                if (ext_brain[s]) {
+                    engine_brain_key(ext_note[s], 0);
+                } else {
+                    engine_key(ext_trk[s], ext_note[s], 0, 0);
+                }
+                chord_del(ext_note[s]);
+                if (ui.rec_armed && !playing())
+                    step_rec_key_up();
+            }
+        }
+        if (ext_now || ext_ch)
+            ui.act_t = plat_ms();
+    }
+#endif
     for (i = 0; i < NE; i++)
         if ((ev[i] = plat_enc((int)i)) != 0) {
             sp_in_t = plat_ms();
