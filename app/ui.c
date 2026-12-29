@@ -2426,11 +2426,37 @@ static volatile uint16_t tk_on[NKEYS];      /* (tick -> main loop) what the tick
 static volatile uint32_t tk_keys;           /* (tick -> main loop) the keys down, as the tick last read them */
 static uint32_t tk_mine;                    /* (main loop) the keys held whose note the tick plays (KM_PLAY's) */
 static uint32_t tk_miss, tk_fast;           /* (host) presses the tick played wrongly / played at once */
+#if PLAT_SMK37
+static uint32_t smk_keys_with_pads(void)
+{
+    uint32_t keys = plat_keys();
+    uint32_t pads = plat_pads();
+    for (int p = 0; p < 16; p++)
+        if (pads >> p & 1u)
+            keys |= 1u << WHITE_K[p];
+    return keys;
+}
+static int smk_key_vel(int k)
+{
+    uint32_t pads = plat_pads();
+    for (int p = 0; p < 16; p++)
+        if (WHITE_K[p] == k && (pads >> p & 1u)) {
+            int v = plat_pad_vel(p);
+            return v > 0 ? v : 110;
+        }
+    int kv = plat_key_vel(k + 5);
+    return kv > 0 ? kv : 127;
+}
+#endif
 static int key_plays(int k, int *tr, int *nt);
 void app_tick(void)
 {
     static uint32_t was;
+#if PLAT_SMK37
+    uint32_t now = smk_keys_with_pads(), ch = now ^ was;
+#else
     uint32_t now = plat_keys(), ch = now ^ was;
+#endif
     was = now;
     for (int k = 0; ch; k++, ch >>= 1) {
         uint16_t r;
@@ -2440,7 +2466,11 @@ void app_tick(void)
             r = tk_route[k];
             tk_on[k] = r;
             if (r)
+#if PLAT_SMK37
+                engine_key((r - 1u) >> 8, (r - 1u) & 0xFFu, 1, smk_key_vel(k));
+#else
                 engine_key((r - 1u) >> 8, (r - 1u) & 0xFFu, 1, 127);
+#endif
         } else if ((r = tk_on[k]) != 0)          /* up: what it played, off */
             engine_key((r - 1u) >> 8, (r - 1u) & 0xFFu, 0, 0);
     }
@@ -7463,6 +7493,20 @@ static void leds(void)
     }
     loom_lights(b, k, proj.lights == 1, (dim | mid) & ~k, rec);
     plat_lights_mid(0, mid & ~k);
+#if PLAT_SMK37
+    /* Mirror LOOM-8's 16 white-key step/scene/mute LEDs directly onto the SMK-37's 16 RGB pads */
+    for (i = 0; i < 16u; i++) {
+        uint32_t m = 1u << WHITE_K[i];
+        uint32_t rgb = 0u;
+        if (k & m)
+            rgb = rec ? 0xFF2828u : 0x38F0FFu;
+        else if (mid & m)
+            rgb = 0xFF9820u;
+        else if (dim & m)
+            rgb = 0x162838u;
+        plat_pad_rgb((int)i, rgb);
+    }
+#endif
 }
 
 /* ------------------------------------------------------ screen reader --- */
