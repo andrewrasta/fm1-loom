@@ -199,6 +199,12 @@ static void cc_out_param(int trk, int p);         /* midicc.c: a parameter chang
 static void cc_out_master(int m);
 static void cc_out_scene(int n);                  /* midicc.c: the scene playing changed */
 static void cc_out_mutes(void);                   /* midicc.c: a track's mute changed: its CC 9 */
+#if PLAT_SMK37
+static uint8_t smk_fbank, smk_kbank;              /* FADER BANK (0..3) & KNOB BANK (0=Page, 1=Quick Flt/FX) */
+static void smk_fader_rearm(void);                /* midicc.c: require deliberate move after bank switch */
+static void smk_controls_poll(void);              /* midicc.c: 4 faders, pitch bend, mod wheel, sustain pedal */
+static void smk_kbank_knob(int k, int32_t e);     /* midicc.c: Knob Bank B quick synth/FX strip */
+#endif
 static void kits_check(void)                      /* three kits sound at once (engine.c NDL): one gone silent, however
                                                   * (the engine list, a preset, a kit, a load), is said */
 {
@@ -2427,14 +2433,22 @@ static volatile uint32_t tk_keys;           /* (tick -> main loop) the keys down
 static uint32_t tk_mine;                    /* (main loop) the keys held whose note the tick plays (KM_PLAY's) */
 static uint32_t tk_miss, tk_fast;           /* (host) presses the tick played wrongly / played at once */
 #if PLAT_SMK37
-static uint32_t smk_keys_with_pads(void)
+static volatile uint8_t smk_split_mode;           /* 1 on default Steps/Bar: 16 pads = sequencer, 37 keys = free play */
+static uint32_t smk_pads_as_white(void)
 {
-    uint32_t keys = plat_keys();
-    uint32_t pads = plat_pads();
+    uint32_t pads = plat_pads(), out = 0;
     for (int p = 0; p < 16; p++)
         if (pads >> p & 1u)
-            keys |= 1u << WHITE_K[p];
-    return keys;
+            out |= 1u << WHITE_K[p];
+    return out;
+}
+static uint32_t smk_keys_with_pads(void)
+{
+    /* In default SEQ step mode (smk_split_mode == 1), route ONLY the 16 RGB pads into the 16-step sequencer
+     * grid so all 37 piano keys stay dedicated to melodic free play & hold-pad pitch entry! Elsewhere (Free Play,
+     * Live/Step Rec, Chord Mode, Arrange, Mix, Sound pages), combine center 27 keys + 16 pads cleanly. */
+    uint32_t pads_w = smk_pads_as_white();
+    return smk_split_mode ? pads_w : (plat_keys() | pads_w);
 }
 static int smk_key_vel(int k)
 {
@@ -2446,6 +2460,13 @@ static int smk_key_vel(int k)
         }
     int kv = plat_key_vel(k + 5);
     return kv > 0 ? kv : 127;
+}
+static int smk_want_split(void)
+{
+    int trk = sel_trk();
+    return steps_page(ui.page) && is_seqt(trk) && !is_aux(trk) && !ui.freeplay && !ui.chordmode &&
+           !(ui.btn >> B_SEQ & 1u) && !ui.rec_armed && !seq.rec && !seq.rec_wait &&
+           !ui.ask && !lst.open && !home_held() && !(ui.btn & (1u << B_SAVE | 1u << B_GLO));
 }
 #endif
 static int key_plays(int k, int *tr, int *nt);
@@ -2498,6 +2519,9 @@ static void tk_settle(int k)
 /* every key's prediction, for the tick (the main loop, after its input) */
 static void tk_predict(void)
 {
+#if PLAT_SMK37
+    smk_split_mode = (uint8_t)smk_want_split();
+#endif
     for (int k = 0; k < NKEYS; k++) {
         int t, n;
         tk_route[k] = key_plays(k, &t, &n) ? TK_PACK(t, n) : 0;
@@ -2986,6 +3010,10 @@ static void key_up(int k)
             smv.on &= smv.rot;
             ui.lockpg = ui.trickpg = 0;
             lst.open = 0;                        /* its SEL list is the held step's: let go, and it goes */
+#if PLAT_SMK37
+            if (!ui.chordmode)
+                ui.chord_down = 0;
+#endif
         } else
             held_first_fix();
         ui.touched = -1;
@@ -3027,6 +3055,7 @@ static void key_up(int k)
 
 /* --------------------------------------------------------- buttons --- */
 static void list_open(void);
+static void list_move(int d);
 static lens_t met_lens;                          /* TIME SIGNATURE: every pattern's length as the list opened, and */
 static uint8_t met_from = 0xFF;                  /* the signature then (0xFF: not changed since) */
 #if LOOM_CARD
@@ -3115,13 +3144,42 @@ static void button_up(int b)
         lst.open = 0;
         return;
     }
-    if (b != B_HOME && b != B_SEL && b != B_SAVE && b != B_REC && b != B_PLAY && b != B_OCTDN && b != B_OCTUP) {
+    if (b != B_HOME && b != B_SEL && b != B_SAVE && b != B_REC && b != B_PLAY && b != B_OCTDN && b != B_OCTUP
+#if PLAT_SMK37
+        && b != B_KBANK && b != B_FBANK && b != B_LEFT && b != B_RIGHT
+#endif
+    ) {
         ui.ask = 0;
         lst.open = 0;
         page_button(b);
         return;
     }
     switch (b) {
+#if PLAT_SMK37
+    case B_KBANK:
+        smk_kbank ^= 1u;
+        say("KNOB BANK", smk_kbank ? "B: FLT & FX" : "A: PAGE K1-4");
+        break;
+    case B_FBANK: {
+        static const char *const FBN[4] = {"1: TRK 1-4", "2: TRK 5-8", "3: PAGE K1-4", "4: FLT & FX"};
+        smk_fbank = (uint8_t)((smk_fbank + 1u) & 3u);
+        smk_fader_rearm();
+        say("FADERS", FBN[smk_fbank]);
+        break;
+    }
+    case B_LEFT:
+    case B_RIGHT: {
+        int d = b == B_RIGHT ? 1 : -1;
+        if (lst.open)
+            list_move(d);
+        else if (home_held()) {
+            ui.btn_used |= 1u << B_HOME;
+            scene_go(scene_next(d), scene_when());
+        } else
+            track_step(d);
+        break;
+    }
+#endif
     case B_REC:
         rec_tap();
         break;
@@ -3229,7 +3287,8 @@ static void holds(void)
     for (int b = 0; b < NB; b++)
         if (ui.btn == 1u << b && !ui.keys && b != B_HOME && !(ui.btn_used >> b & 1u) &&
             now - ui.btn_t[b] >= CARD_MS) {
-            ui.card = (uint8_t)(b + 1);
+            if (card_find(b) >= 0)
+                ui.card = (uint8_t)(b + 1);
             ui.btn_used |= 1u << b;
         }
     if (home_held() && now - ui.btn_t[B_HOME] >= CARD_MS)
@@ -7134,18 +7193,27 @@ static void input(void)
         }
 #if PLAT_SMK37
     {
-        /* Outer 10 SMK-37 keys: 0..4 = C3..E3 (below FM-1 F3) and 32..36 = G#5..C6 (above FM-1 G5). */
-        static uint16_t ext_prev;
-        static uint8_t ext_on[10], ext_note[10], ext_trk[10], ext_brain[10];
+        /* SMK-37 37-key free-play & outer-key handler:
+         * - When smk_split_mode == 1 (default SEQ Steps/Bar page): ALL 37 keys (C3..C6) ALWAYS free-play melodic
+         *   notes & update the step note memory (or write exact pitches/chords directly onto any held RGB step pad!),
+         *   while the 16 RGB Pads own the 16-step sequencer cleanly!
+         * - Elsewhere (Free Play, Live/Step Rec, Chord Mode, Arrange, Mix, Sound pages): center 27 keys (5..31)
+         *   go through normal LOOM-8 key_down/key_up, and outer 10 keys (0..4 C3..E3, 32..36 G#5..C6) extend range! */
+        static uint64_t fp_prev;
+        static uint8_t fp_on[NKEYS37], fp_note[NKEYS37], fp_trk[NKEYS37], fp_flags[NKEYS37];
+        /* fp_flags: bit 0 = brain, bit 1 = step-chord hold write, bit 2 = step rec */
         uint64_t k37 = plat_keys37();
-        uint16_t ext_now = (uint16_t)((k37 & 0x1Fu) | (((k37 >> 32) & 0x1Fu) << 5));
-        uint16_t ext_ch = (uint16_t)(ext_now ^ ext_prev);
-        ext_prev = ext_now;
-        for (int s = 0; s < 10; s++) {
-            if (!(ext_ch >> s & 1u))
+        int split = smk_want_split();
+        uint64_t active_mask = split ? ((1ull << NKEYS37) - 1ull) : (0x1Full | (0x1Full << 32));
+        uint64_t fp_now = k37 & active_mask;
+        uint64_t fp_ch = fp_now ^ fp_prev;
+        fp_prev = fp_now;
+        for (int k = 0; k < NKEYS37; k++) {
+            int down_now = (int)(fp_now >> k & 1ull);
+            int was_on = fp_on[k];
+            if (!(fp_ch >> k & 1ull) && !(was_on && !(k37 >> k & 1ull)))
                 continue;
-            int k = s < 5 ? s : 27 + s;
-            if (ext_now >> s & 1u) {
+            if (down_now && !was_on) {
                 if (ui.ask || lst.open)
                     continue;
                 ui.card = 0;
@@ -7156,44 +7224,81 @@ static void input(void)
                 if (vel <= 0)
                     vel = 100;
                 if (trk == AUX_BRAIN) {
-                    ext_on[s] = 1;
-                    ext_brain[s] = 1;
-                    ext_note[s] = (uint8_t)note;
+                    fp_on[k] = 1;
+                    fp_flags[k] = 1u;
+                    fp_note[k] = (uint8_t)note;
                     engine_brain_key(note, 1);
                     chord_remember(note);
-                    if (ui.rec_armed && !playing())
+                    if (ui.rec_armed && !playing()) {
                         step_rec_key(note);
+                        fp_flags[k] |= 4u;
+                    }
                 } else {
                     if (is_aux(trk))
                         trk = inst_trk();
-                    int play_note = is_drum(trk) ? (k % 16) + 1 : note;
-                    ext_on[s] = 1;
-                    ext_brain[s] = 0;
-                    ext_trk[s] = (uint8_t)trk;
-                    ext_note[s] = (uint8_t)play_note;
+                    int play_note = is_drum(trk) ? (k % NDRUM) + 1 : note;
+                    fp_on[k] = 1;
+                    fp_flags[k] = 0u;
+                    fp_trk[k] = (uint8_t)trk;
+                    fp_note[k] = (uint8_t)play_note;
                     engine_key(trk, play_note, 1, vel);
                     chord_add(play_note);
-                    if (!is_drum(trk) && !is_aux(sel_trk())) {
+                    if (split && ui.held && !is_aux(sel_trk())) {
+                        if (is_drum(trk)) {
+                            int snd = play_note - 1;
+                            int on = !kit_has(pst(tpat(trk), step_shown(ui.held_first)), snd + 1);
+                            undo_keep();
+                            for (int si = 0; si < 16; si++)
+                                if (ui.held >> si & 1u) {
+                                    step_t *st = pstw(tpat(trk), step_shown(si));
+                                    if (kit_has(st, snd + 1) != on) {
+                                        kit_toggle(st, snd + 1);
+                                        if (!on)
+                                            hit_sound_off(trk, cur_pat(trk), step_shown(si), snd);
+                                    }
+                                }
+                            ui.dsound = (uint8_t)snd;
+                            ui.held_used = 1;
+                            mark_dirty();
+                        } else {
+                            /* Holding RGB step pad(s) + pressing piano key(s): write exact note/chord onto held step(s)! */
+                            ui.chord_held = ui.held;
+                            ui.chord_bar = ui.bar;
+                            ui.chord_pat = (uint8_t)cur_pat(trk);
+                            step_chord_key(play_note);
+                            fp_flags[k] |= 2u;
+                            chord_remember(play_note);
+                        }
+                    } else if (is_drum(trk)) {
+                        if (ui.dsound != play_note - 1)
+                            ui.dsound = (uint8_t)(play_note - 1);
+                    } else if (!is_aux(sel_trk())) {
                         chord_remember(play_note);
                         if (ui.page == P_EUC && eu_get(trk, EU_PULSES))
                             eu_put(trk, EU_NOTE, play_note);
                     }
-                    if (ui.rec_armed && !playing() && !is_aux(sel_trk()))
+                    if (!split && ui.rec_armed && !playing() && !is_aux(sel_trk())) {
                         step_rec_key(play_note);
+                        fp_flags[k] |= 4u;
+                    }
                 }
-            } else if (ext_on[s]) {
-                ext_on[s] = 0;
-                if (ext_brain[s]) {
-                    engine_brain_key(ext_note[s], 0);
+            } else if (!down_now && was_on) {
+                uint8_t fl = fp_flags[k];
+                fp_on[k] = 0;
+                fp_flags[k] = 0;
+                if (fl & 1u) {
+                    engine_brain_key(fp_note[k], 0);
                 } else {
-                    engine_key(ext_trk[s], ext_note[s], 0, 0);
+                    engine_key(fp_trk[k], fp_note[k], 0, 0);
                 }
-                chord_del(ext_note[s]);
-                if (ui.rec_armed && !playing())
+                chord_del(fp_note[k]);
+                if (fl & 2u)
+                    step_chord_key_up();
+                if ((fl & 4u) && ui.rec_armed && !playing())
                     step_rec_key_up();
             }
         }
-        if (ext_now || ext_ch)
+        if (fp_now || fp_ch)
             ui.act_t = plat_ms();
     }
 #endif
@@ -7282,6 +7387,12 @@ static void input(void)
         if ((e = ev[EN_K1 + i]) != 0) {
             if (lst.open && !ui.card)
                 continue;
+#if PLAT_SMK37
+            if (smk_kbank && !ui.held) {
+                smk_kbank_knob((int)i, e);
+                continue;
+            }
+#endif
             knob((int)i, e);
         }
 }
@@ -7319,6 +7430,12 @@ static void leds(void)
     if (ui.dirty)
         b |= 1u << B_SAVE;
     b |= 1u << PAGE_BTN[page_group(ui.page)].btn;
+#if PLAT_SMK37
+    if (smk_kbank)
+        b |= 1u << B_KBANK;
+    if (smk_fbank)
+        b |= 1u << B_FBANK;
+#endif
     if (ui.freeplay && (plat_ms() / 250u & 1u))
         b &= ~(1u << B_SEQ);                     /* free play: SEQ blinks */
     if (proj.lights) {
@@ -8424,6 +8541,9 @@ void ui_frame(void)
     eng_midi_trk = proj.rsv[3] & OTHER_CH_OFF ? 0xFFu : (uint8_t)inst_trk();   /* channels 12-16's track (none: OTHER
                                                  * CHANNELS ignore), for the interrupt's midi_in */
     cc_in_drain();                               /* MIDI in: the CC map, the scenes (midicc.c) */
+#if PLAT_SMK37
+    smk_controls_poll();                         /* SMK-37: 4 faders, pitch bend, mod wheel & sustain pedal */
+#endif
     sl_tick();                                   /* (a Program Change may have taken the Slices page away) */
     if (seq.rec && playing() && steps_page(ui.page) && is_seqt(sel_trk()) && !ui.held &&
         eng_step[sel_trk()] / 16 != ui.bar) {    /* live recording: the bar shown follows the playhead (the user,

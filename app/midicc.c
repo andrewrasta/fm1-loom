@@ -367,3 +367,157 @@ static void cc_out_scene(int n)               /* ui_frame: the scene playing cha
     if (proj.rsv[2] & SCENES_OUT)              /* its own switch: CC OUT does not govern this (SCENES OUT alone) */
         cc_out(0xC0 | CH_MASTER, n, 0);
 }
+
+#if PLAT_SMK37
+/* SMK-37 physical controls: 4 Faders (x 4 Banks via FBANK with anti-jump re-arm), Knob Bank B (KBANK quick synth
+ * filter/FX strip), Pitch Bend wheel, Mod wheel (CC1 / LFO depth), and Sustain Pedal (CC64). */
+static uint8_t smk_f_init, smk_f_armed[4], smk_f_anchor[4], smk_f_last[4];
+static void smk_fader_rearm(void)
+{
+    for (int i = 0; i < 4; i++) {
+        int v = clampi(plat_fader(i), 0, 127);
+        smk_f_anchor[i] = (uint8_t)v;
+        smk_f_last[i] = (uint8_t)v;
+        smk_f_armed[i] = 0;
+    }
+    smk_f_init = 1;
+}
+static void smk_kbank_knob(int k, int32_t e)
+{
+    static const uint8_t KB_CC[4] = {74, 71, 91, 93};  /* Cutoff, Resonance, FX I Send, FX II Send */
+    int t = inst_trk();
+    int32_t d = accel(EN_K1 + k, e);
+    if (t < 0 || t >= NTRK || !d)
+        return;
+    int saved_rel = cc_rel;
+    cc_rel = 1;
+    /* Encode signed delta in relative-signed format (1..63 = +d, 127..65 = -d) for cc_track */
+    int rem = (int)d;
+    while (rem != 0) {
+        int step = clampi(rem, -31, 31);
+        int enc = step > 0 ? step : (128 + step);
+        cc_track(t, KB_CC[k], enc);
+        rem -= step;
+    }
+    cc_rel = saved_rel;
+    touch(k);
+    ui.act_t = plat_ms();
+}
+static void smk_controls_poll(void)
+{
+    static uint8_t mw_init, mw_armed, mw_anchor, mw_last, ped_last, ped_trk;
+    static int16_t pw_last;
+    static uint8_t pw_trk;
+    int t = inst_trk();
+    if (t < 0 || t >= NTRK)
+        t = 0;
+    int ch = tp_midi_ch(proj.trk[t].par, t);
+    int midi_tx = (proj.trk[t].par[TP_CHAN] & 1u) != 0;
+
+    /* 1. 4 Faders x 4 Banks (Bank 0: T1-4 Vol, Bank 1: T5-8 Vol, Bank 2: Page K1-4, Bank 3: Flt/Res/FX1/FX2) */
+    if (!smk_f_init)
+        smk_fader_rearm();
+    else {
+        int saved_rel = cc_rel;
+        cc_rel = 0;
+        for (int i = 0; i < 4; i++) {
+            int v = clampi(plat_fader(i), 0, 127);
+            if (!smk_f_armed[i]) {
+                int df = v - (int)smk_f_anchor[i];
+                if (df >= 3 || df <= -3)
+                    smk_f_armed[i] = 1;
+                else
+                    continue;
+            }
+            if (v == (int)smk_f_last[i])
+                continue;
+            smk_f_last[i] = (uint8_t)v;
+            ui.act_t = plat_ms();
+            if (smk_fbank == 0u)
+                cc_par(i, TP_LEVEL, v);
+            else if (smk_fbank == 1u)
+                cc_par(4 + i, TP_LEVEL, v);
+            else if (smk_fbank == 2u)
+                cc_page_knob(i, v);
+            else {
+                static const uint8_t F3_CC[4] = {74, 71, 91, 93};
+                cc_track(t, F3_CC[i], v);
+            }
+        }
+        cc_rel = saved_rel;
+    }
+
+    /* 2. Pitch Bend Wheel (-8192..8191, center deadzone +/- 180) */
+    {
+        int pw = plat_wheel(PLAT_WHEEL_PITCH);
+        if (pw > -180 && pw < 180)
+            pw = 0;
+        if (pw_last != 0 && pw_trk != (uint8_t)t) {
+            engine_bend((int)pw_trk, 0);
+            pw_trk = (uint8_t)t;
+        }
+        int diff = pw - (int)pw_last;
+        if (diff >= 24 || diff <= -24 || (pw == 0 && pw_last != 0)) {
+            pw_last = (int16_t)pw;
+            pw_trk = (uint8_t)t;
+            int semi = tp_bend_semi(proj.trk[t].par[TP_BEND]);
+            if (semi <= 0)
+                semi = 2;
+            int cents = (pw * semi * 100) / 8192;
+            engine_bend(t, cents);
+            if (midi_tx) {
+                int pb14 = clampi(pw + 8192, 0, 16383);
+                cc_out(0xE0 | ch, pb14 & 0x7F, (pb14 >> 7) & 0x7F);
+            }
+            ui.act_t = plat_ms();
+        }
+    }
+
+    /* 3. Mod Wheel (0..127 -> LFO depth TP_LAMT on synths + MIDI CC1) */
+    {
+        int mw = clampi(plat_wheel(PLAT_WHEEL_MOD), 0, 127);
+        if (!mw_init) {
+            mw_anchor = mw_last = (uint8_t)mw;
+            mw_armed = 0;
+            mw_init = 1;
+        } else {
+            if (!mw_armed) {
+                int dm = mw - (int)mw_anchor;
+                if (dm >= 3 || dm <= -3)
+                    mw_armed = 1;
+            }
+            if (mw_armed && mw != (int)mw_last) {
+                mw_last = (uint8_t)mw;
+                if (!is_drum(t) && proj.trk[t].par[TP_ENGINE] != EG_MIDI) {
+                    int saved_rel = cc_rel;
+                    cc_rel = 0;
+                    cc_par(t, TP_LAMT, mw);
+                    cc_rel = saved_rel;
+                }
+                if (midi_tx)
+                    cc_out(0xB0 | ch, 1, mw);
+                ui.act_t = plat_ms();
+            }
+        }
+    }
+
+    /* 4. Sustain Pedal (0/1 -> seq_pedal + MIDI CC64) */
+    {
+        uint8_t ped = (uint8_t)(plat_pedal() != 0);
+        if (ped != ped_last) {
+            ped_last = ped;
+            if (ped) {
+                ped_trk = (uint8_t)t;
+                engine_pedal(t, 1);
+            } else {
+                engine_pedal((int)ped_trk, 0);
+                if ((int)ped_trk != t)
+                    engine_pedal(t, 0);
+            }
+            if (midi_tx)
+                cc_out(0xB0 | ch, 64, ped ? 127 : 0);
+            ui.act_t = plat_ms();
+        }
+    }
+}
+#endif

@@ -283,7 +283,7 @@ static void guard_apply(void)
 /* uint32 commands, single producer (main loop) / single consumer (audio ISR): type:4 | a:8 | b:8 | c:12 (C_PARAM: b
  * the parameter's low eight bits, c its value and, at bit 8, its ninth: synth.h NTP) */
 enum { C_PARAM, C_ALL, C_KEY, C_KEYS_OFF, C_PUNCH, C_BRAIN_KEY, C_MASTER, C_PANIC,
-       C_METRO, C_TEMPO, C_GROOVE, C_SCENE, C_POOL, C_NOP };     /* at most sixteen: the type is four bits */
+       C_METRO, C_TEMPO, C_GROOVE, C_SCENE, C_POOL, C_NOP, C_BEND, C_PEDAL }; /* 16: the type is four bits */
 #define CQ 512u
 static uint32_t cq[CQ];
 static volatile uint32_t cq_w, cq_r;
@@ -326,6 +326,20 @@ void engine_set_all(int trk)
 void engine_key(int trk, int note, int on, int vel)
 {
     cq_put(C_KEY, (uint32_t)trk, (uint32_t)note, (uint32_t)((on ? 0x80u : 0u) | ((uint32_t)vel & 0x7Fu)));
+}
+void engine_bend(int trk, int cents)
+{
+    if (trk < 0 || trk >= NTRK)
+        return;
+    if (cents < -2048) cents = -2048;
+    if (cents > 2047) cents = 2047;
+    cq_put(C_BEND, (uint32_t)trk, 0, (uint32_t)(cents + 2048) & 0xFFFu);
+}
+void engine_pedal(int trk, int down)
+{
+    if (trk < 0 || trk >= NTRK)
+        return;
+    cq_put(C_PEDAL, (uint32_t)trk, 0, (uint32_t)(down != 0));
 }
 int engine_key_heard(int note)
 {
@@ -1316,6 +1330,14 @@ static __attribute__((noinline)) void drain_run(void)
                 seq_cue_scene(&seq, (int)a, (int)b - 1);
             else
                 seq_set_scene(&seq, (int)a);
+            break;
+        case C_BEND:
+            if (a < NTRK)
+                bend_c[a] = (int16_t)((int)v - 2048);
+            break;
+        case C_PEDAL:
+            if (a < NTRK)
+                seq_pedal(&seq, (int)a, v != 0);
             break;
         default: break;
         }
